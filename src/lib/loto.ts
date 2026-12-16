@@ -7,6 +7,10 @@ export const LOTTERIES = {
     key: "lotofacil",
     label: "Lotofácil",
     sheet: "Lotofacil",
+    /** Sheet holding the wagers the user placed, one per row. */
+    betSheet: "Jogo_Lotofacil",
+    betMin: 15,
+    betMax: 20,
     agSheet: "Lotofácil_AG",
     maxSheet: "Lotofacil_Max",
     picks: 15,
@@ -20,6 +24,9 @@ export const LOTTERIES = {
     key: "lotomania",
     label: "Lotomania",
     sheet: "Lotomania",
+    betSheet: "Jogo_Lotomania",
+    betMin: 50,
+    betMax: 50,
     agSheet: "Lotomania_AG",
     maxSheet: "Lotomania_Max",
     picks: 20,
@@ -77,17 +84,63 @@ export function parseBet(text: string, lot: Lottery): number[] {
   return [...out].sort((a, b) => a - b);
 }
 
-export function betError(text: string, lot: Lottery): string | null {
+export type Bet = { row: number; nums: number[] };
+
+/**
+ * Wagers from a Jogo_ sheet: one per row, `betMin`..`betMax` distinct numbers from column A.
+ * `row` is the 1-based sheet row; rows that are not a valid wager (headers included) are skipped.
+ */
+export function parseBetRows(rows: unknown[][], lot: Lottery): Bet[] {
+  const bets: Bet[] = [];
+  rows.forEach((row, index) => {
+    if (!row) return;
+    const cells = [...row];
+    while (cells.length && (cells[cells.length - 1] == null || cells[cells.length - 1] === ""))
+      cells.pop();
+    if (cells.length < lot.betMin || cells.length > lot.betMax) return;
+    const nums = cells.map((v) => toNumber(v, lot));
+    if (nums.some((n) => n === null) || new Set(nums).size !== nums.length) return;
+    bets.push({ row: index + 1, nums: (nums as number[]).sort((a, b) => a - b) });
+  });
+  return bets;
+}
+
+/** Validates the drawn result typed by the user: exactly `picks` distinct numbers. */
+export function drawError(text: string, lot: Lottery): string | null {
   if (!text.trim()) return null;
-  const tokens = text.trim().split(/[\s,;]+/);
+  const tokens = text
+    .trim()
+    .split(/[\s,;]+/)
+    .filter(Boolean);
   const values = tokens.map((t) => (/^\d{1,3}$/.test(t) ? toNumber(t, lot) : null));
   if (values.some((n) => n === null))
     return `Use dezenas de ${lot.max === 25 ? "01 a 25" : "00 a 99"}.`;
-  if (new Set(values).size !== values.length) return "Há dezenas repetidas na aposta.";
-  if (lot.max === 25 && (values.length < 15 || values.length > 20))
-    return "A Lotofácil exige de 15 a 20 dezenas.";
-  if (lot.max === 100 && values.length !== 50) return "A Lotomania exige 50 dezenas na aposta.";
+  if (new Set(values).size !== values.length) return "Há dezenas repetidas no resultado.";
+  if (values.length !== lot.picks)
+    return `O resultado da ${lot.label} tem ${lot.picks} dezenas; você digitou ${values.length}.`;
   return null;
+}
+
+/** Prize tiers: Lotofácil pays 11 to 15 points; Lotomania pays 15 to 20 and 0 points. */
+export const isPrize = (hits: number, lot: Lottery) =>
+  lot.max === 25 ? hits >= 11 : hits >= 15 || hits === 0;
+
+/** Scores every placed wager against one drawn result, best score first. */
+export function checkBets(bets: Bet[], draw: number[], lot: Lottery) {
+  const drawn = new Set(draw);
+  const results = bets
+    .map((bet) => {
+      const hits = bet.nums.filter((n) => drawn.has(n)).length;
+      return { ...bet, hits, prize: isPrize(hits, lot) };
+    })
+    .sort((a, b) => b.hits - a.hits || a.row - b.row);
+  const dist = new Map<number, number>();
+  for (const r of results) dist.set(r.hits, (dist.get(r.hits) ?? 0) + 1);
+  return {
+    results,
+    dist: [...dist.entries()].sort((a, b) => b[0] - a[0]),
+    prizes: results.filter((r) => r.prize).length,
+  };
 }
 
 export function checkBet(games: Game[], bet: number[]) {
@@ -456,7 +509,8 @@ async function generateNearGames(
         if (!free[bet]) continue;
         picked.push(fastMaximumGame(numbersOf(bet), drawMasks, games, lot));
         for (const draw of masks) {
-          if (popcount(draw & bet) >= lot.minHits) eachNear(draw, lot.max, (near) => (free[near] = 0));
+          if (popcount(draw & bet) >= lot.minHits)
+            eachNear(draw, lot.max, (near) => (free[near] = 0));
         }
         if (picked.length === quantity) break;
       }

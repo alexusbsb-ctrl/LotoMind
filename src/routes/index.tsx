@@ -22,8 +22,10 @@ import {
   type LotteryKey,
   type MaximumGame,
   type MaximumProgress,
-  betError,
-  checkBet,
+  type Bet,
+  drawError,
+  checkBets,
+  parseBetRows,
   delays,
   evenOdd,
   frequency,
@@ -146,7 +148,15 @@ function Index() {
   const [key, setKey] = useState<LotteryKey>("lotofacil");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
-  const [betText, setBetText] = useState("");
+  const [bets, setBets] = useState<Record<LotteryKey, Bet[]>>({ lotofacil: [], lotomania: [] });
+  const [betSheets, setBetSheets] = useState<Record<LotteryKey, boolean>>({
+    lotofacil: false,
+    lotomania: false,
+  });
+  const [drawTexts, setDrawTexts] = useState<Record<LotteryKey, string>>({
+    lotofacil: "",
+    lotomania: "",
+  });
   const [k, setK] = useState(12);
   const [openGroup, setOpenGroup] = useState<number | null>(1);
   const [maximums, setMaximums] = useState<Record<LotteryKey, MaximumGame[]>>({
@@ -163,9 +173,25 @@ function Index() {
   const ingest = async (book: WorkBook, name: string) => {
     const XLSX = await loadXlsx();
     const next: Record<LotteryKey, Game[]> = { lotofacil: [], lotomania: [] };
+    const nextBets: Record<LotteryKey, Bet[]> = { lotofacil: [], lotomania: [] };
+    const hasBetSheet: Record<LotteryKey, boolean> = { lotofacil: false, lotomania: false };
     const missing: string[] = [];
     let skipped = 0;
+    let skippedBets = 0;
     for (const l of Object.values(LOTTERIES)) {
+      const betName = book.SheetNames.find((s) => sameSheetName(s, l.betSheet));
+      const betWs = betName ? book.Sheets[betName] : undefined;
+      if (betWs) {
+        hasBetSheet[l.key] = true;
+        const betRows = XLSX.utils.sheet_to_json<unknown[]>(betWs, { header: 1, raw: true });
+        nextBets[l.key] = parseBetRows(betRows, l);
+        // The first row is the header, so it is not counted as an ignored wager.
+        skippedBets += Math.max(
+          0,
+          betRows.slice(1).filter((r) => r?.some((v) => v !== null && v !== undefined && v !== ""))
+            .length - nextBets[l.key].filter((b) => b.row > 1).length,
+        );
+      }
       const sheet = book.SheetNames.find((s) => sameSheetName(s, l.sheet));
       const ws = sheet ? book.Sheets[sheet] : undefined;
       if (!ws) {
@@ -187,9 +213,11 @@ function Index() {
     setWb(book);
     setFileName(name);
     setData(next);
+    setBets(nextBets);
+    setBetSheets(hasBetSheet);
     setMaximums({ lotofacil: [], lotomania: [] });
     setMsg(
-      `${name}: ${next.lotofacil.length} concursos da Lotofácil, ${next.lotomania.length} da Lotomania${missing.length ? ` — planilha não encontrada: ${missing.join(", ")}` : ""}${skipped ? ` — ${skipped} linhas ignoradas (cabeçalhos ou dados inválidos)` : ""}.`,
+      `${name}: ${next.lotofacil.length} concursos da Lotofácil, ${next.lotomania.length} da Lotomania${missing.length ? ` — planilha não encontrada: ${missing.join(", ")}` : ""}${skipped ? ` — ${skipped} linhas ignoradas (cabeçalhos ou dados inválidos)` : ""}. Apostas: ${nextBets.lotofacil.length} em ${LOTTERIES.lotofacil.betSheet}, ${nextBets.lotomania.length} em ${LOTTERIES.lotomania.betSheet}${skippedBets ? ` — ${skippedBets} linhas de aposta ignoradas (dezenas inválidas, repetidas ou em quantidade errada)` : ""}.`,
     );
   };
 
@@ -239,6 +267,10 @@ function Index() {
       }
       XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), l.sheet);
     }
+    for (const l of Object.values(LOTTERIES)) {
+      const header = [Array.from({ length: l.betMax }, (_, i) => `D${i + 1}`)];
+      XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(header), l.betSheet);
+    }
     XLSX.writeFile(book, "Loto.xlsx");
     await ingest(book, "Loto.xlsx (exemplo)");
     try {
@@ -254,12 +286,15 @@ function Index() {
   const freq = useMemo(() => frequency(games, lot), [games, lot]);
   const del = useMemo(() => delays(games, lot), [games, lot]);
   const groups = useMemo(() => groupByPosition(games, lot, k), [games, lot, k]);
-  const bet = useMemo(() => parseBet(betText, lot), [betText, lot]);
-  const invalidBet = betError(betText, lot);
+  const drawText = drawTexts[key];
+  const placed = bets[key];
+  const draw = useMemo(() => parseBet(drawText, lot), [drawText, lot]);
+  const invalidDraw = drawError(drawText, lot);
   const check = useMemo(
-    () => (bet.length && !invalidBet ? checkBet(games, bet) : null),
-    [games, bet, invalidBet],
+    () => (draw.length && !invalidDraw && placed.length ? checkBets(placed, draw, lot) : null),
+    [placed, draw, invalidDraw, lot],
   );
+  const drawn = useMemo(() => new Set(draw), [draw]);
   const maxF = Math.max(1, ...freq.slice(1));
   const ranked = Array.from({ length: lot.max }, (_, i) => i + 1).sort(
     (a, b) => (freq[b] ?? 0) - (freq[a] ?? 0),
@@ -487,45 +522,69 @@ function Index() {
 
         <>
           <Panel tag="01" title={`Conferência de apostas · ${lot.label}`}>
+            <label htmlFor="draw-result" className="mb-2 block text-sm font-medium">
+              Resultado sorteado
+            </label>
             <textarea
-              value={betText}
-              onChange={(e) => setBetText(e.target.value)}
+              id="draw-result"
+              value={drawText}
+              onChange={(e) => setDrawTexts((t) => ({ ...t, [key]: e.target.value }))}
               rows={2}
-              placeholder={`Digite suas dezenas separadas por espaço ou vírgula (${lot.max === 25 ? "15 a 20" : "50"} números)`}
+              placeholder={`Digite as ${lot.picks} dezenas sorteadas, separadas por espaço ou vírgula (${lot.max === 25 ? "01–25" : "00–99"})`}
               className="w-full rounded-md border border-input bg-background p-3 font-mono text-sm"
             />
-            {invalidBet && <p className="mt-2 text-sm text-destructive">{invalidBet}</p>}
-            {!betText && (
-              <p className="mt-3 text-xs text-muted-foreground">
-                {lot.max === 25 ? "15 a 20 dezenas · 01–25" : "50 dezenas · 00–99"} · Conferência em
-                todos os concursos importados
-              </p>
-            )}
+            {invalidDraw && <p className="mt-2 text-sm text-destructive">{invalidDraw}</p>}
+            <p className="mt-3 text-xs text-muted-foreground" data-testid="bet-source">
+              {placed.length
+                ? `${placed.length} aposta(s) lida(s) da aba ${lot.betSheet}.`
+                : betSheets[key]
+                  ? `A aba ${lot.betSheet} está vazia. Coloque uma aposta por linha (${lot.betMin === lot.betMax ? lot.betMin : `${lot.betMin} a ${lot.betMax}`} dezenas a partir da coluna A, abaixo do cabeçalho) e abra a planilha de novo.`
+                  : `Aba ${lot.betSheet} não encontrada. Crie essa aba na planilha com uma aposta por linha (${lot.betMin === lot.betMax ? lot.betMin : `${lot.betMin} a ${lot.betMax}`} dezenas a partir da coluna A) e abra a planilha de novo.`}
+            </p>
             {check && (
-              <div className="mt-4 grid gap-6 md:grid-cols-2">
+              <div className="mt-4 grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                 <div>
                   <p className="mb-2 text-sm text-muted-foreground">
-                    {bet.length} dezenas conferidas em {games.length} concursos
+                    {placed.length} aposta(s) conferida(s) · {check.prizes} em faixa de prêmio (
+                    {lot.max === 25 ? "11 a 15 pontos" : "15 a 20 ou 0 pontos"})
                   </p>
-                  <Bars items={check.dist.map(([h, c]) => ({ label: `${h} acertos`, value: c }))} />
+                  <Bars items={check.dist.map(([h, c]) => ({ label: `${h} pontos`, value: c }))} />
                 </div>
-                <div className="max-h-64 overflow-auto rounded-md border border-border">
+                <div className="max-h-96 overflow-auto rounded-md border border-border">
                   <table className="w-full font-mono text-xs">
                     <thead className="sticky top-0 bg-muted">
                       <tr>
-                        <th className="p-2 text-left">Concurso</th>
-                        <th className="p-2 text-right">Acertos</th>
+                        <th className="p-2 text-left">Aposta</th>
+                        <th className="p-2 text-left">Dezenas</th>
+                        <th className="p-2 text-right">Pontos</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {[...check.results]
-                        .sort((a, b) => b.hits - a.hits)
-                        .map((r) => (
-                          <tr key={r.concurso} className="border-t border-border">
-                            <td className="p-2">{r.concurso}</td>
-                            <td className="p-2 text-right">{r.hits}</td>
-                          </tr>
-                        ))}
+                      {check.results.map((r) => (
+                        <tr
+                          key={r.row}
+                          data-prize={r.prize}
+                          className={`border-t border-border ${r.prize ? "bg-accent/40" : ""}`}
+                        >
+                          <td className="whitespace-nowrap p-2 align-top">Linha {r.row}</td>
+                          <td className="p-2">
+                            <div className="flex flex-wrap gap-1">
+                              {r.nums.map((n) => (
+                                <span
+                                  key={n}
+                                  className={`rounded-sm px-1 ${drawn.has(n) ? "bg-primary font-bold text-primary-foreground" : "text-muted-foreground"}`}
+                                >
+                                  {show(n, lot)}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap p-2 text-right align-top font-bold">
+                            {r.hits}
+                            {r.prize ? " ★" : ""}
+                          </td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
@@ -672,9 +731,9 @@ function Index() {
           <Panel tag="07" title={`Jogos pela pontuação máxima · ${lot.label}`}>
             <p className="mb-4 max-w-3xl text-sm text-muted-foreground">
               Busca retrospectiva em todos os {games.length.toLocaleString("pt-BR")} concursos:
-              ranqueia {quantity} jogos diferentes de {lot.betSize} dezenas pela quantidade de vezes em que
-              alcançaram {scoreLabel(lot)}. Cada jogo acerta concursos que nenhum outro jogo da
-              lista acerta. Empates são desempatados pelas faixas seguintes.
+              ranqueia {quantity} jogos diferentes de {lot.betSize} dezenas pela quantidade de vezes
+              em que alcançaram {scoreLabel(lot)}. Cada jogo acerta concursos que nenhum outro jogo
+              da lista acerta. Empates são desempatados pelas faixas seguintes.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <label htmlFor="quantity" className="text-sm font-medium">
@@ -698,7 +757,9 @@ function Index() {
                 onClick={() => void generateMaximum()}
               >
                 {maximumBusy === key ? <LoaderCircle className="animate-spin" /> : <Trophy />}
-                {maximumBusy === key ? "Gerando…" : `Gerar ${quantity} ${quantity === 1 ? "jogo" : "jogos"}`}
+                {maximumBusy === key
+                  ? "Gerando…"
+                  : `Gerar ${quantity} ${quantity === 1 ? "jogo" : "jogos"}`}
               </Button>
               <Button
                 variant="outline"
@@ -762,7 +823,9 @@ function Index() {
                         <span key={n}>{show(n, lot)}</span>
                       ))}
                     </div>
-                    <p>Concursos com {scoreLabel(lot)}: {item.contests.join(", ") || "nenhum"}</p>
+                    <p>
+                      Concursos com {scoreLabel(lot)}: {item.contests.join(", ") || "nenhum"}
+                    </p>
                   </article>
                 ))}
               </div>

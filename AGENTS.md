@@ -41,3 +41,4 @@ use the editor.
 - Lotomania maximum games use a deterministic beam search over contest groups whose union fits the bet, then pick groups sharing no contest; a genetic search over numbers stalled at 5 contests.
 - The number of maximum games is chosen by the user and clamped by clampQuantity in src/lib/loto.ts, so UI, export and tests share one limit.
 - Lotofácil maximum games count contests at lot.minHits or more (set in LOTTERIES), found exactly by counting every draw's two-swap neighbours in a Uint8Array; top-score-only gives 1 contest per game because draws never repeat.
+- Bet checking reads placed wagers from the `betSheet` of each lottery and scores them against a typed draw; prize tiers live in `isPrize` in `src/lib/loto.ts`. Why: the user checks real wagers after a draw, not one bet against the history.

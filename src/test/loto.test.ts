@@ -11,7 +11,9 @@ import {
   frequency,
   evenOdd,
   groupsToRows,
-  betError,
+  drawError,
+  parseBetRows,
+  checkBets,
   generateMaximumGames,
   maximumGamesToRows,
   rankMaximumGames,
@@ -74,19 +76,71 @@ describe("loto", () => {
     expect(LOTTERIES.lotofacil.agSheet).toBe("Lotofácil_AG");
     expect(LOTTERIES.lotomania.agSheet).toBe("Lotomania_AG");
   });
-  it("validates official Lotofácil wager sizes", () => {
-    expect(betError(row(1).join(" "), lf)).toBeNull();
-    expect(betError(row(1).slice(0, 14).join(" "), lf)).toBe(
-      "A Lotofácil exige de 15 a 20 dezenas.",
+  it("reads Jogo_Lotofacil wagers of 15 to 20 numbers and skips invalid rows", () => {
+    const seq = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+    const header = Array.from({ length: 20 }, (_, i) => `D${i + 1}`);
+    const bets = parseBetRows(
+      [header, seq(15), seq(14), seq(20), seq(21), [...seq(14), 14], [], [...seq(16), null, ""]],
+      lf,
     );
-    expect(betError(Array.from({ length: 21 }, (_, i) => i + 1).join(" "), lf)).toBe(
-      "A Lotofácil exige de 15 a 20 dezenas.",
-    );
+    expect(bets.map((b) => [b.row, b.nums.length])).toEqual([
+      [2, 15],
+      [4, 20],
+      [8, 16],
+    ]);
   });
-  it("validates Lotomania 50-number wagers and duplicate numbers", () => {
-    expect(betError(Array.from({ length: 50 }, (_, i) => i).join(" "), lm)).toBeNull();
-    expect(betError("00 01 02", lm)).toBe("A Lotomania exige 50 dezenas na aposta.");
-    expect(betError("00 00", lm)).toBe("Há dezenas repetidas na aposta.");
+  it("reads Jogo_Lotomania wagers of exactly 50 numbers, keeping 00", () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => i);
+    const bets = parseBetRows([fifty, fifty.slice(0, 49), [...fifty, 50]], lm);
+    expect(bets).toHaveLength(1);
+    expect(bets[0]?.nums).toHaveLength(50);
+    expect(bets[0]?.nums).toContain(100);
+  });
+  it("scores each wager against the typed result, best first", () => {
+    const bets = parseBetRows([row(1), row(5), row(11)], lf);
+    const check = checkBets(bets, row(1), lf);
+    expect(check.results.map((r) => [r.row, r.hits])).toEqual([
+      [1, 15],
+      [2, 11],
+      [3, 5],
+    ]);
+    expect(check.dist).toEqual([
+      [15, 1],
+      [11, 1],
+      [5, 1],
+    ]);
+  });
+  it("Lotofácil prizes: 11 to 15 points", () => {
+    const check = checkBets(parseBetRows([row(1), row(5), row(6)], lf), row(1), lf);
+    expect(check.results.map((r) => [r.hits, r.prize])).toEqual([
+      [15, true],
+      [11, true],
+      [10, false],
+    ]);
+    expect(check.prizes).toBe(2);
+  });
+  it("Lotomania prizes: 15 to 20 points and 0 points", () => {
+    const span = (from: number) => Array.from({ length: 50 }, (_, i) => i + from);
+    const draw = Array.from({ length: 20 }, (_, i) => i + 1);
+    const check = checkBets(parseBetRows([span(1), span(6), span(7), span(21)], lm), draw, lm);
+    expect(check.results.map((r) => [r.row, r.hits, r.prize])).toEqual([
+      [1, 20, true],
+      [2, 15, true],
+      [3, 14, false],
+      [4, 0, true],
+    ]);
+  });
+  it("validates the typed result: exact size, range and no repeats", () => {
+    expect(drawError(row(1).join(" "), lf)).toBeNull();
+    expect(drawError(row(1).slice(0, 14).join(" "), lf)).toBe(
+      "O resultado da Lotofácil tem 15 dezenas; você digitou 14.",
+    );
+    expect(drawError("01 01", lf)).toBe("Há dezenas repetidas no resultado.");
+    expect(drawError("01 26", lf)).toBe("Use dezenas de 01 a 25.");
+    expect(drawError(Array.from({ length: 20 }, (_, i) => i).join(", "), lm)).toBeNull();
+    expect(drawError("00 01 02", lm)).toBe(
+      "O resultado da Lotomania tem 20 dezenas; você digitou 3.",
+    );
   });
   // Six contests within two swaps of one 15-number game, starting at `from`.
   const cluster = (from: number, spare: number[]) => {
@@ -216,7 +270,9 @@ describe("loto", () => {
     expect(summarizeMaximums(Array.from({ length: 31 }, () => game(6)))).toBe(
       "31 jogos com 6 concursos",
     );
-    expect(summarizeMaximums([game(6), game(6), game(5)])).toBe("2 jogos com 6 concursos e 1 com 5");
+    expect(summarizeMaximums([game(6), game(6), game(5)])).toBe(
+      "2 jogos com 6 concursos e 1 com 5",
+    );
   });
   it("exports maximum-score counts, contests and Lotomania 00 in a new sheet", () => {
     const nums = [100, ...Array.from({ length: 49 }, (_, i) => i + 1)];

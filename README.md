@@ -5,7 +5,7 @@ Sistema Lotérico Avançado para Windows, com operação local e sem serviços p
 ## Conteúdo
 
 - Importação de arquivos Excel `.xlsx` / `.xls` e `.ods`.
-- Conferência de uma aposta em **todos** os concursos importados: distribuição de acertos e tabela ordenada por acertos.
+- Conferência das apostas feitas: as apostas ficam nas abas `Jogo_Lotofacil` (15 a 20 dezenas por linha) e `Jogo_Lotomania` (50 dezenas por linha), abaixo de uma linha de cabeçalho; você digita o resultado sorteado e vê os pontos de cada aposta, com destaque para as faixas de prêmio.
 - Quatro estatísticas: frequência das dezenas, atraso em concursos, distribuição pares/ímpares e faixas de soma.
 - Agrupamento por semelhança da distribuição em linhas e colunas dos quadros 5×5 e 10×10.
 - Exportação de todos os jogos classificados nas planilhas `Lotofácil_AG` e `Lotomania_AG`, sem apagar as planilhas originais.
@@ -22,6 +22,8 @@ Abra o arquivo `Loto.xlsx`, como o modelo em `examples/Loto.xlsx`:
 | --- | --- | --- |
 | Lotofacil (ou Lotofácil) | A–O | 15 dezenas distintas de 01 a 25 |
 | Lotomania | A–T | 20 dezenas distintas de 00 a 99 |
+| Jogo_Lotofacil | A–T | Uma aposta feita: 15 a 20 dezenas distintas de 01 a 25 |
+| Jogo_Lotomania | A–AX | Uma aposta feita: 50 dezenas distintas de 00 a 99 |
 
 - Uma linha corresponde a um concurso. Coloque o histórico em ordem cronológica, do mais antigo para o mais recente.
 - Cabeçalhos e linhas inválidas são ignorados e o total de linhas ignoradas é informado. Uma célula vazia **não** equivale à dezena 00.

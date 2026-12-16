@@ -8,3 +8,4 @@
 - [x] Lotomania: agrupar concursos que cabem em 50 dezenas e não repetir concursos entre os 20 jogos.
 - [x] Escolher a quantidade de jogos a gerar (1 a 500), mantendo jogos e concursos sem repetição.
 - [x] Lotofácil: jogos de 15 dezenas com 13+ pontos em 6 concursos ou mais, sem repetir concursos.
+- Conferência: apostas lidas das abas Jogo_Lotofacil e Jogo_Lotomania, conferidas contra o resultado digitado.
